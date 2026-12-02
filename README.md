@@ -1,6 +1,6 @@
-# Orderbook-engine
+# orderbook
 
-[![CI](https://github.com/DattDixit/Orderbook-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/DattDixit/Orderbook-engine/actions/workflows/ci.yml)
+[![CI](https://github.com/DattDixit/orderbook/actions/workflows/ci.yml/badge.svg)](https://github.com/DattDixit/orderbook/actions/workflows/ci.yml)
 
 A limit order book and matching engine in C++20 with price-time priority, written as the core of a tick-to-trade simulator.
 
