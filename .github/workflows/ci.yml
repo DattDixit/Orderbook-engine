@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++, clang++]
+    env:
+      CXX: ${{ matrix.compiler }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure (Debug + ASan/UBSan)
+        run: cmake --preset debug
+      - name: Build
+        run: cmake --build --preset debug -j
+      - name: Test
+        run: ctest --preset debug
+      - name: Release build (with benchmarks)
+        run: cmake --preset release && cmake --build --preset release -j
+      - name: Benchmark smoke run
+        run: |
+          ./build/release/latency 100000
+          ./build/release/bench_orderbook --benchmark_min_time=0.01s
+
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned clang-format / clang-tidy
+        run: pip install clang-format==16.0.6 clang-tidy==16.0.4
+      - name: clang-format
+        run: clang-format --dry-run -Werror $(git ls-files '*.cpp' '*.hpp')
+      - name: clang-tidy
+        run: |
+          CXX=clang++ cmake --preset debug
+          clang-tidy -p build/debug src/*.cpp
+
+  # Builds the PR and its base on the same runner and fails if any v1 benchmark's
+  # median time regresses by more than 15%. Skipped when the base has no benchmarks.
+  bench-regression:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: head
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+      - name: Build head and base
+        run: |
+          for d in head base; do
+            if [ -f "$d/bench/bench_orderbook.cpp" ]; then
+              (cd "$d" && cmake --preset release && cmake --build --preset release -j --target bench_orderbook)
+            fi
+          done
+      - name: Run and compare
+        run: |
+          if [ ! -x base/build/release/bench_orderbook ]; then
+            echo "Base branch has no benchmarks yet; nothing to compare." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          args="--benchmark_filter=/v1 --benchmark_repetitions=5 --benchmark_report_aggregates_only=true --benchmark_format=json"
+          for i in 1 2 3; do  # alternate so a slow phase of the shared runner hits both builds
+            base/build/release/bench_orderbook $args > base$i.json
+            head/build/release/bench_orderbook $args > head$i.json
+          done
+          python3 head/tools/compare_bench.py --base base*.json --head head*.json --filter /v1 --threshold 0.15 \
+            | tee -a "$GITHUB_STEP_SUMMARY"; exit ${PIPESTATUS[0]}
