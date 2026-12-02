@@ -7,6 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(ORDERBOOK_BUILD_TESTS "Build unit tests" ON)
+option(ORDERBOOK_BUILD_BENCH "Build benchmarks (fetches Google Benchmark)" OFF)
 option(ORDERBOOK_SANITIZE "Build with AddressSanitizer and UBSan" OFF)
 
 if(ORDERBOOK_SANITIZE)
@@ -14,7 +15,7 @@ if(ORDERBOOK_SANITIZE)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
-add_library(orderbook src/orderbook.cpp)
+add_library(orderbook src/orderbook.cpp src/fast_orderbook.cpp)
 target_include_directories(orderbook PUBLIC include)
 target_compile_options(orderbook PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Werror)
 
@@ -35,4 +36,20 @@ if(ORDERBOOK_BUILD_TESTS)
   target_link_libraries(orderbook_tests PRIVATE orderbook GTest::gtest_main)
   include(GoogleTest)
   gtest_discover_tests(orderbook_tests)
+endif()
+
+if(ORDERBOOK_BUILD_BENCH)
+  include(FetchContent)
+  FetchContent_Declare(
+    benchmark
+    URL https://github.com/google/benchmark/archive/refs/tags/v1.8.3.tar.gz
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+  set(BENCHMARK_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+  FetchContent_MakeAvailable(benchmark)
+
+  add_executable(bench_orderbook bench/bench_orderbook.cpp)
+  target_link_libraries(bench_orderbook PRIVATE orderbook benchmark::benchmark)
+  add_executable(latency bench/latency.cpp)
+  target_link_libraries(latency PRIVATE orderbook)
 endif()

@@ -9,7 +9,12 @@
     {
       "name": "release",
       "binaryDir": "build/release",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_FLAGS": "-O3 -march=native" }
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_FLAGS": "-O3 -march=native",
+        "ORDERBOOK_BUILD_TESTS": "OFF",
+        "ORDERBOOK_BUILD_BENCH": "ON"
+      }
     }
   ],
   "buildPresets": [

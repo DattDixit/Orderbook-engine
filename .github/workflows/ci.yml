@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 jobs:
@@ -21,5 +22,9 @@ jobs:
         run: cmake --build --preset debug -j
       - name: Test
         run: ctest --preset debug
-      - name: Release build
-        run: cmake --preset release -DORDERBOOK_BUILD_TESTS=OFF && cmake --build --preset release -j
+      - name: Release build (with benchmarks)
+        run: cmake --preset release && cmake --build --preset release -j
+      - name: Benchmark smoke run
+        run: |
+          ./build/release/latency 100000
+          ./build/release/bench_orderbook --benchmark_min_time=0.01s

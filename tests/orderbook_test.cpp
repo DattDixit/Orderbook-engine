@@ -1,18 +1,27 @@
 #include <gtest/gtest.h>
 
-#include "orderbook/orderbook.hpp"
+#include "book_factory.hpp"
 
 using namespace ob;
 
-TEST(OrderBook, EmptyBook) {
-    OrderBook b;
+// Every test runs against both v0 (OrderBook) and v1 (FastOrderBook).
+template <class Book>
+class BookTest : public ::testing::Test {
+protected:
+    Book make() { return test::make_book<Book>(); }
+};
+using Books = ::testing::Types<OrderBook, FastOrderBook>;
+TYPED_TEST_SUITE(BookTest, Books);
+
+TYPED_TEST(BookTest, EmptyBook) {
+    auto b = this->make();
     EXPECT_FALSE(b.best_bid());
     EXPECT_FALSE(b.best_ask());
     EXPECT_EQ(b.order_count(), 0u);
 }
 
-TEST(OrderBook, NonCrossingOrdersRest) {
-    OrderBook b;
+TYPED_TEST(BookTest, NonCrossingOrdersRest) {
+    auto b = this->make();
     EXPECT_TRUE(b.add(1, Side::Buy, 100, 10).trades.empty());
     EXPECT_TRUE(b.add(2, Side::Sell, 101, 5).trades.empty());
     EXPECT_EQ(b.best_bid(), 100);
@@ -20,8 +29,8 @@ TEST(OrderBook, NonCrossingOrdersRest) {
     EXPECT_EQ(b.order_count(), 2u);
 }
 
-TEST(OrderBook, TradesAtRestingPrice) {
-    OrderBook b;
+TYPED_TEST(BookTest, TradesAtRestingPrice) {
+    auto b = this->make();
     b.add(1, Side::Sell, 100, 10);
     const auto r = b.add(2, Side::Buy, 105, 4);
     ASSERT_EQ(r.trades.size(), 1u);
@@ -30,8 +39,8 @@ TEST(OrderBook, TradesAtRestingPrice) {
     EXPECT_FALSE(b.best_bid());
 }
 
-TEST(OrderBook, PriceThenTimePriority) {
-    OrderBook b;
+TYPED_TEST(BookTest, PriceThenTimePriority) {
+    auto b = this->make();
     b.add(1, Side::Sell, 101, 5);
     b.add(2, Side::Sell, 100, 5);
     b.add(3, Side::Sell, 100, 5);
@@ -43,8 +52,8 @@ TEST(OrderBook, PriceThenTimePriority) {
     EXPECT_EQ(b.volume_at(Side::Sell, 101), 3u);
 }
 
-TEST(OrderBook, PartialFillRestsRemainder) {
-    OrderBook b;
+TYPED_TEST(BookTest, PartialFillRestsRemainder) {
+    auto b = this->make();
     b.add(1, Side::Buy, 100, 3);
     const auto r = b.add(2, Side::Sell, 99, 10);
     ASSERT_EQ(r.trades.size(), 1u);
@@ -53,16 +62,16 @@ TEST(OrderBook, PartialFillRestsRemainder) {
     EXPECT_EQ(b.volume_at(Side::Sell, 99), 7u);
 }
 
-TEST(OrderBook, RejectsZeroQtyAndDuplicateId) {
-    OrderBook b;
+TYPED_TEST(BookTest, RejectsZeroQtyAndDuplicateId) {
+    auto b = this->make();
     EXPECT_EQ(b.add(1, Side::Buy, 100, 0).status, Status::Rejected);
     b.add(1, Side::Buy, 100, 5);
     EXPECT_EQ(b.add(1, Side::Sell, 200, 5).status, Status::Rejected);
     EXPECT_EQ(b.order_count(), 1u);
 }
 
-TEST(OrderBook, MarketOrderSweepsAndNeverRests) {
-    OrderBook b;
+TYPED_TEST(BookTest, MarketOrderSweepsAndNeverRests) {
+    auto b = this->make();
     b.add(1, Side::Sell, 100, 5);
     b.add(2, Side::Sell, 200, 5);
     const auto r = b.add(3, Side::Buy, 0, 20, OrderType::Market);
@@ -73,14 +82,14 @@ TEST(OrderBook, MarketOrderSweepsAndNeverRests) {
     EXPECT_FALSE(b.best_ask());
 }
 
-TEST(OrderBook, MarketOrderOnEmptyBookDoesNothing) {
-    OrderBook b;
+TYPED_TEST(BookTest, MarketOrderOnEmptyBookDoesNothing) {
+    auto b = this->make();
     EXPECT_TRUE(b.add(1, Side::Sell, 0, 5, OrderType::Market).trades.empty());
     EXPECT_EQ(b.order_count(), 0u);
 }
 
-TEST(OrderBook, FakFillsWhatItCanAndDiscardsRest) {
-    OrderBook b;
+TYPED_TEST(BookTest, FakFillsWhatItCanAndDiscardsRest) {
+    auto b = this->make();
     b.add(1, Side::Sell, 100, 5);
     b.add(2, Side::Sell, 102, 5);
     const auto r = b.add(3, Side::Buy, 101, 8, OrderType::FAK);
@@ -90,8 +99,8 @@ TEST(OrderBook, FakFillsWhatItCanAndDiscardsRest) {
     EXPECT_EQ(b.best_ask(), 102);
 }
 
-TEST(OrderBook, FokKilledWhenNotFullyFillable) {
-    OrderBook b;
+TYPED_TEST(BookTest, FokKilledWhenNotFullyFillable) {
+    auto b = this->make();
     b.add(1, Side::Sell, 100, 5);
     b.add(2, Side::Sell, 102, 5);
     const auto r = b.add(3, Side::Buy, 101, 8, OrderType::FOK);
@@ -100,8 +109,8 @@ TEST(OrderBook, FokKilledWhenNotFullyFillable) {
     EXPECT_EQ(b.volume_at(Side::Sell, 100), 5u);  // book untouched
 }
 
-TEST(OrderBook, FokFillsAcrossLevels) {
-    OrderBook b;
+TYPED_TEST(BookTest, FokFillsAcrossLevels) {
+    auto b = this->make();
     b.add(1, Side::Buy, 100, 5);
     b.add(2, Side::Buy, 99, 5);
     const auto r = b.add(3, Side::Sell, 99, 10, OrderType::FOK);
@@ -110,8 +119,8 @@ TEST(OrderBook, FokFillsAcrossLevels) {
     EXPECT_EQ(b.order_count(), 0u);
 }
 
-TEST(OrderBook, CancelBothSides) {
-    OrderBook b;
+TYPED_TEST(BookTest, CancelBothSides) {
+    auto b = this->make();
     b.add(1, Side::Buy, 100, 5);
     b.add(2, Side::Sell, 101, 5);
     EXPECT_TRUE(b.cancel(1));
@@ -122,8 +131,8 @@ TEST(OrderBook, CancelBothSides) {
     EXPECT_FALSE(b.best_ask());
 }
 
-TEST(OrderBook, CancelMiddleOfQueueKeepsOthersInOrder) {
-    OrderBook b;
+TYPED_TEST(BookTest, CancelMiddleOfQueueKeepsOthersInOrder) {
+    auto b = this->make();
     b.add(1, Side::Buy, 100, 1);
     b.add(2, Side::Buy, 100, 1);
     b.add(3, Side::Buy, 100, 1);
@@ -134,15 +143,15 @@ TEST(OrderBook, CancelMiddleOfQueueKeepsOthersInOrder) {
     EXPECT_EQ(r.trades[1].buy_id, 3u);
 }
 
-TEST(OrderBook, FilledOrderCannotBeCancelled) {
-    OrderBook b;
+TYPED_TEST(BookTest, FilledOrderCannotBeCancelled) {
+    auto b = this->make();
     b.add(1, Side::Sell, 100, 5);
     b.add(2, Side::Buy, 100, 5);
     EXPECT_FALSE(b.cancel(1));
 }
 
-TEST(OrderBook, ModifyDownKeepsPriority) {
-    OrderBook b;
+TYPED_TEST(BookTest, ModifyDownKeepsPriority) {
+    auto b = this->make();
     b.add(1, Side::Sell, 100, 10);
     b.add(2, Side::Sell, 100, 10);
     b.modify(1, 100, 4);
@@ -151,8 +160,8 @@ TEST(OrderBook, ModifyDownKeepsPriority) {
     EXPECT_EQ(r.trades[0].sell_id, 1u);
 }
 
-TEST(OrderBook, ModifyUpLosesPriority) {
-    OrderBook b;
+TYPED_TEST(BookTest, ModifyUpLosesPriority) {
+    auto b = this->make();
     b.add(1, Side::Sell, 100, 5);
     b.add(2, Side::Sell, 100, 5);
     b.modify(1, 100, 6);
@@ -160,8 +169,8 @@ TEST(OrderBook, ModifyUpLosesPriority) {
     EXPECT_EQ(r.trades[0].sell_id, 2u);
 }
 
-TEST(OrderBook, ModifyPriceOnAskSideCanTrade) {
-    OrderBook b;
+TYPED_TEST(BookTest, ModifyPriceOnAskSideCanTrade) {
+    auto b = this->make();
     b.add(1, Side::Buy, 100, 5);
     b.add(2, Side::Sell, 105, 5);
     const auto r = b.modify(2, 100, 5);
@@ -170,16 +179,16 @@ TEST(OrderBook, ModifyPriceOnAskSideCanTrade) {
     EXPECT_EQ(b.order_count(), 0u);
 }
 
-TEST(OrderBook, ModifyToZeroCancelsAndUnknownIsRejected) {
-    OrderBook b;
+TYPED_TEST(BookTest, ModifyToZeroCancelsAndUnknownIsRejected) {
+    auto b = this->make();
     b.add(1, Side::Buy, 100, 5);
     EXPECT_EQ(b.modify(1, 100, 0).status, Status::Accepted);
     EXPECT_EQ(b.order_count(), 0u);
     EXPECT_EQ(b.modify(1, 100, 5).status, Status::Rejected);
 }
 
-TEST(OrderBook, DepthAggregatesLevels) {
-    OrderBook b;
+TYPED_TEST(BookTest, DepthAggregatesLevels) {
+    auto b = this->make();
     b.add(1, Side::Buy, 100, 5);
     b.add(2, Side::Buy, 100, 3);
     b.add(3, Side::Buy, 98, 1);

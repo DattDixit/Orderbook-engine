@@ -5,7 +5,7 @@
 #include <map>
 #include <random>
 
-#include "orderbook/orderbook.hpp"
+#include "book_factory.hpp"
 
 using namespace ob;
 
@@ -119,13 +119,12 @@ void expect_same(const Result& a, const Result& b, int step) {
 
 }  // namespace
 
-class Differential : public ::testing::TestWithParam<unsigned> {};
+// Random add/cancel/modify stream with prices in [lo, hi]; checked against the reference after every step.
+template <class Book>
+void run_differential(Book book, unsigned seed, int lo, int hi) {
+    std::mt19937 rng(seed);
+    auto pick = [&](int a, int b) { return std::uniform_int_distribution<int>(a, b)(rng); };
 
-TEST_P(Differential, MatchesReferenceBook) {
-    std::mt19937 rng(GetParam());
-    auto pick = [&](int lo, int hi) { return std::uniform_int_distribution<int>(lo, hi)(rng); };
-
-    OrderBook book;
     ReferenceBook ref;
     OrderId next_id = 1;
 
@@ -136,7 +135,7 @@ TEST_P(Differential, MatchesReferenceBook) {
         if (op < 6 || live.empty()) {
             const OrderId id = (pick(0, 49) == 0 && !live.empty()) ? live[0] : next_id++;  // sometimes a duplicate
             const Side side = pick(0, 1) ? Side::Buy : Side::Sell;
-            const Price price = pick(95, 105);
+            const Price price = pick(lo, hi);
             const Qty qty = static_cast<Qty>(pick(0, 20));
             const auto type = static_cast<OrderType>(pick(0, 9) < 6 ? 0 : pick(1, 3));
             expect_same(book.add(id, side, price, qty, type), ref.add(id, side, price, qty, type), step);
@@ -145,7 +144,7 @@ TEST_P(Differential, MatchesReferenceBook) {
             ASSERT_EQ(book.cancel(id), ref.cancel(id)) << "step " << step;
         } else {
             const OrderId id = live[static_cast<std::size_t>(pick(0, static_cast<int>(live.size()) - 1))];
-            const Price price = pick(95, 105);
+            const Price price = pick(lo, hi);
             const Qty qty = static_cast<Qty>(pick(0, 20));
             expect_same(book.modify(id, price, qty), ref.modify(id, price, qty), step);
         }
@@ -156,4 +155,57 @@ TEST_P(Differential, MatchesReferenceBook) {
     }
 }
 
+class Differential : public ::testing::TestWithParam<unsigned> {};
+
+TEST_P(Differential, V0MatchesReference) { run_differential(OrderBook{}, GetParam(), 95, 105); }
+
+TEST_P(Differential, V1MatchesReference) { run_differential(test::make_book<FastOrderBook>(), GetParam(), 95, 105); }
+
+// Wide, sparse price range: exercises bitmap searches across many 64-level words.
+TEST_P(Differential, V1MatchesReferenceWideRange) {
+    run_differential(test::make_book<FastOrderBook>(0, 5000), GetParam(), 0, 5000);
+}
+
 INSTANTIATE_TEST_SUITE_P(Seeds, Differential, ::testing::Values(1u, 2u, 3u, 42u, 1337u));
+
+// ---- v1-only limits ----------------------------------------------------------------------
+
+TEST(FastOrderBook, RejectsPricesOutsideRange) {
+    FastOrderBook b(100, 200, 16);
+    EXPECT_EQ(b.add(1, Side::Buy, 99, 5).status, Status::Rejected);
+    EXPECT_EQ(b.add(2, Side::Sell, 201, 5).status, Status::Rejected);
+    EXPECT_EQ(b.add(3, Side::Buy, 100, 5).status, Status::Accepted);
+    EXPECT_EQ(b.add(4, Side::Sell, 200, 5).status, Status::Accepted);
+    EXPECT_EQ(b.modify(3, 50, 5).status, Status::Rejected);
+    EXPECT_EQ(b.volume_at(Side::Buy, 100), 5u);  // untouched
+    EXPECT_EQ(b.add(5, Side::Sell, 0, 5, OrderType::Market).trades.size(), 1u);  // market ignores price
+}
+
+TEST(FastOrderBook, RejectsGtcWhenPoolIsFull) {
+    FastOrderBook b(0, 100, 2);
+    EXPECT_EQ(b.add(1, Side::Buy, 10, 1).status, Status::Accepted);
+    EXPECT_EQ(b.add(2, Side::Buy, 11, 1).status, Status::Accepted);
+    EXPECT_EQ(b.add(3, Side::Buy, 12, 1).status, Status::Rejected);
+    EXPECT_EQ(b.add(4, Side::Sell, 11, 1, OrderType::FAK).trades.size(), 1u);  // takers still work
+    EXPECT_EQ(b.add(5, Side::Buy, 12, 1).status, Status::Accepted);           // freed slot reused
+}
+
+TEST(FastOrderBook, IndexSurvivesHeavyChurn) {
+    constexpr std::uint32_t n = 20000;
+    FastOrderBook b(0, 1000, n);
+    std::mt19937 rng(7);
+    std::vector<OrderId> ids;
+    for (std::uint32_t round = 0; round < 3; ++round) {
+        for (std::uint32_t i = 0; i < n; ++i) {
+            const OrderId id = (OrderId{round} << 40) | (i * 2654435761u);  // scattered ids
+            ASSERT_EQ(b.add(id, Side::Buy, static_cast<Price>(rng() % 500), 1).status, Status::Accepted);
+            ids.push_back(id);
+        }
+        std::shuffle(ids.begin(), ids.end(), rng);
+        for (OrderId id : ids) ASSERT_TRUE(b.cancel(id));
+        for (OrderId id : ids) ASSERT_FALSE(b.cancel(id));
+        ids.clear();
+        ASSERT_EQ(b.order_count(), 0u);
+        ASSERT_FALSE(b.best_bid());
+    }
+}
