@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++, clang++]
+    env:
+      CXX: ${{ matrix.compiler }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure (Debug + ASan/UBSan)
+        run: cmake --preset debug
+      - name: Build
+        run: cmake --build --preset debug -j
+      - name: Test
+        run: ctest --preset debug
+      - name: Release build
+        run: cmake --preset release -DORDERBOOK_BUILD_TESTS=OFF && cmake --build --preset release -j

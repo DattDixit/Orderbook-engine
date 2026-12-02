@@ -1,25 +1,60 @@
 # Orderbook-engine
 
+[![CI](https://github.com/DattDixit/Orderbook-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/DattDixit/Orderbook-engine/actions/workflows/ci.yml)
 
-A high-performance, low-latency orderbook matching engine built in C++ to power algorithmic trading systems. This project implements core trading functionalities with support for various order types, optimized for speed and scalability using modern C++ features.
+A limit order book and matching engine in C++20 with price-time priority, written as the core of a tick-to-trade simulator.
 
-Overview
-This project, started in November 2024, simulates the heart of an electronic trading system—an orderbook matching engine. It manages buy (bid) and sell (ask) orders, matches them based on price-time priority, and executes trades efficiently. Designed with low-latency in mind, it leverages C++17/20, multithreading potential, and precise timing via std::chrono.
+**Status: v0 (correctness first).** v0 is a deliberately simple `std::map` + `std::list` design with a full test suite.
+v1 will replace it with a cache-friendly, allocation-free design, benchmarked against v0 using the same tests.
 
-Key Features
-Order Management: Add, cancel, and modify orders seamlessly.
-Order Types: Supports Good-Til-Canceled (GTC), Fill-or-Kill (FOK), Fill-and-Kill (FAK), and Market orders (basic implementation).
-Price-Time Priority: Matches orders based on best price, with oldest orders prioritized at the same price level.
-Low Latency: Optimized data structures (std::multimap) and nanosecond-precision timestamps (chrono).
-Scalability: Built to handle high-throughput trading scenarios.
-Prerequisites
-Compiler: C++17 or later (e.g., GCC 7+, Clang 5+, MSVC 2017+).
-Operating System: Tested on Linux/Windows; should work on macOS with minor adjustments.
-Dependencies: None beyond the C++ Standard Library.
+## Features
 
-#How It Works
-Order Addition: Adds a buy order at $100 (10 units), then a sell order at $99.5 (5 units). The engine matches them because $100 ≥ $99.5, trading 5 units at the ask price.
-Remaining Orders: The buy order is partially filled (5 units left), and a new buy at $99.5 is added but finds no matching ask.
-Data Structures:
-std::multimap sorts bids (descending) and asks (ascending).
-chrono::nanoseconds ensures time priority via insertion order
+| | |
+|---|---|
+| Order types | GTC (rests), FAK/IOC (fill what you can, discard rest), FOK (all or nothing, book untouched if killed), Market |
+| Operations | `add`, `cancel` (O(1) lookup by id), `modify`, `best_bid`/`best_ask`, `volume_at`, `depth(n)` |
+| Priority | Best price first, then arrival time. Trades execute at the resting order's price |
+| Modify rules | Reducing quantity at the same price keeps queue position. Changing the price or increasing quantity loses priority (and may trade) |
+| Prices | Integer ticks (`int64_t`), so no floating-point comparisons |
+| Output | `add`/`modify` return a `Result{status, trades}`. Nothing is printed in the matching path |
+
+```cpp
+ob::OrderBook book;
+book.add(1, ob::Side::Buy, 10000, 10);                       // 100.00 with a 0.01 tick
+auto r = book.add(2, ob::Side::Sell, 9950, 4, ob::OrderType::FAK);
+// r.trades == { {buy_id=1, sell_id=2, price=10000, qty=4} }
+```
+
+## Build and test
+
+```bash
+cmake --preset debug      # Debug + AddressSanitizer + UBSan, fetches GoogleTest
+cmake --build --preset debug -j
+ctest --preset debug
+./build/debug/demo
+```
+
+`cmake --preset release` builds with `-O3 -march=native`.
+
+## Testing
+
+- **Unit tests** cover priority, partial fills, every order type, cancel/modify on both sides, rejects, and depth.
+- **Differential test:** 5 seeds × 5,000 random add/cancel/modify operations, each checked against a naive O(n) reference book (identical trades, statuses and depth after every step).
+- CI runs both suites with GCC and Clang under ASan/UBSan, using `-Wall -Wextra -Wconversion -Werror`.
+
+## Design (v0)
+
+| Structure | Choice | Cost |
+|---|---|---|
+| Price levels | `std::map<Price, std::list<Order>>` per side | best price O(1), new level O(log L) |
+| Id index | `std::unordered_map<OrderId, {side, price, list iterator}>` | cancel O(log L) |
+| Matching | walk levels from the top of the opposite side | O(fills) |
+
+Known v0 weaknesses (addressed in v1): a heap allocation for each order and each level, pointer-chasing through `std::map` and `std::list`, and `volume_at`/`depth` summing each level's queue.
+
+## Roadmap
+
+- [x] v0: correct matching, all order types, tests, CI
+- [ ] v1: preallocated order pool, intrusive FIFO, flat price-level array, no allocation on the hot path
+- [ ] Google Benchmark: add / cancel / mixed workload, v0 vs v1, p50/p99 with machine specs
+- [ ] NASDAQ ITCH 5.0 replay feeding the book
