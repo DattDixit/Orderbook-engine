@@ -7,29 +7,29 @@ A limit order book and matching engine in C++20 with price-time priority, writte
 Two implementations share one API and one test suite:
 
 - **v0 `ob::OrderBook`**: a simple `std::map` + `std::list` reference design.
-- **v1 `ob::FastOrderBook`**: preallocated, cache-friendly, and no allocation on the hot path. Compared with v0 it is **3–6× faster on adds and cancels**, **1.3× faster on mixed flow**, and has **2–2.6× lower p99/p99.9 latency** (results below).
+- **v1 `ob::FastOrderBook`**: preallocated, cache-friendly, and no allocation on the hot path. Compared with v0 it is **2.7–5.6× faster on adds and cancels**, **1.6× faster on mixed flow**, and has **2.1–2.4× lower p99/p99.9 latency** (results below).
 
 ## Results
 
-Machine: Intel i5-11300H (laptop, `powersave` governor, no core isolation), GCC 13.1, Linux 6.2, `-O3 -march=native`, pinned with `taskset -c 2`.
-Each benchmark runs 200k operations; the table shows the median of 5 repetitions. Both books process the identical order stream and produce the same trades (checksums match).
+Machine: Intel i5-11300H laptop, `performance` governor, GCC 13.1, Linux 6.2, `-O3 -march=native`, pinned with `taskset -c 2`. No core isolation, and a browser and minikube were running (load average about 3), so expect some noise.
+Each benchmark runs 200k operations; the table shows the median of 10 repetitions, with run-to-run variation (CV) of 2–12%. Both books process the identical order stream and produce the same trades (checksums match).
 
 | Benchmark (200k ops) | v0 | v1 | Speed-up |
 |---|---|---|---|
-| Add passive orders | 3.1 M ops/s | 9.5 M ops/s | 3.0× |
-| Cancel all (random order) | 2.2 M ops/s | 12.4 M ops/s | 5.7× |
-| Mixed flow (adds, crosses, cancels, modifies, market/FAK) | 6.2 M ops/s | 8.0 M ops/s | 1.3× |
+| Add passive orders | 2.9 M ops/s | 7.9 M ops/s | 2.7× |
+| Cancel all (random order) | 2.0 M ops/s | 11.0 M ops/s | 5.6× |
+| Mixed flow (adds, crosses, cancels, modifies, market/FAK) | 5.6 M ops/s | 8.7 M ops/s | 1.6× |
 
-Per-operation latency on 1M mixed operations, in ns, timed with `rdtscp` (the numbers include the timer's own overhead):
+Per-operation latency on 1M mixed operations, in ns, timed with `rdtscp` (the numbers include the timer's own overhead). The middle of 3 runs is shown:
 
 | Book | p50 | p90 | p99 | p99.9 | max |
 |---|---|---|---|---|---|
-| v0 | 133 | 477 | 1153 | 2793 | 17,555,119 |
-| v1 | 133 | 255 | 563 | 1059 | 73,132 |
+| v0 | 151 | 536 | 1309 | 3251 | 15,956,237 |
+| v1 | 129 | 263 | 633 | 1345 | 99,112 |
 
-**Where v0's 17 ms spike comes from:** v0's five slowest operations are all adds that push the live-order count to a new high: about 10k, 21k, 42k, 85k and 173k orders, each roughly double the last. That is the signature of `std::unordered_map` rehashing its whole index. Each spike is about 2–3× the previous one, up to ~17 ms (53M cycles). v1's index is sized once at construction, so it never rehashes. Its max (~73 µs) has not been traced; it is most likely OS noise on a non-isolated laptop core.
+**Where v0's 16 ms spike comes from:** v0's five slowest operations are all adds that push the live-order count to a new high: about 10k, 21k, 42k, 85k and 173k orders, each roughly double the last. That is the signature of `std::unordered_map` rehashing its whole index. Each spike is about 2–3× the previous one, up to ~16 ms (about 50M cycles). v1's index is sized once at construction, so it never rehashes. Its max (~100 µs) has not been traced; it is most likely OS noise on a non-isolated laptop core.
 
-**A lesson in sizing:** with capacity set to 2M orders, v1's pool plus index used about 128 MB and v1 was *slower* than v0 on the mixed flow, because every id lookup missed cache. At 262k orders (about 12 MB) it is 1.3× faster. Capacity is a latency parameter, not just a limit.
+**A lesson in sizing:** with capacity set to 2M orders, v1's pool plus index used about 128 MB and v1 was *slower* than v0 on the mixed flow, because every id lookup missed cache. At 262k orders (about 12 MB) it is faster than v0. Capacity is a latency parameter, not just a limit.
 
 ## Features
 
@@ -107,6 +107,7 @@ v0 weaknesses (fixed in v1): a heap allocation for each order and each level, po
 - [x] Google Benchmark plus per-op latency percentiles, v0 vs v1
 - [x] Allocation-free `modify`, enforced by a test
 - [x] CI benchmark regression gate, clang-format and clang-tidy
-- [ ] Re-run the numbers on a tuned box (`performance` governor, `isolcpus`, huge pages)
+- [x] Re-run with the `performance` governor
+- [ ] Optional: a fully isolated box (`isolcpus`, huge pages, nothing else running)
 
 The NASDAQ ITCH 5.0 feed handler and the tick-to-trade pipeline live in a separate repo that uses this library.
