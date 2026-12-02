@@ -41,7 +41,7 @@ double ns_per_tick() {
 }
 
 template <class Book>
-void run(const char* name, Book book, const std::vector<Op>& ops, double scale) {
+std::uint64_t run(const char* name, Book book, const std::vector<Op>& ops, double scale) {
     std::vector<std::uint64_t> samples(ops.size());
     std::uint64_t sink = 0;
     for (std::size_t i = 0; i < ops.size(); ++i) {
@@ -51,11 +51,13 @@ void run(const char* name, Book book, const std::vector<Op>& ops, double scale) 
     }
     std::sort(samples.begin(), samples.end());
     auto pct = [&](double p) {
-        const auto idx = std::min(samples.size() - 1, static_cast<std::size_t>(p * static_cast<double>(samples.size())));
+        const auto idx =
+            std::min(samples.size() - 1, static_cast<std::size_t>(p * static_cast<double>(samples.size())));
         return static_cast<double>(samples[idx]) * scale;
     };
     std::printf("%-4s %8.0f %8.0f %8.0f %8.0f %10.0f   (checksum %llu)\n", name, pct(0.50), pct(0.90), pct(0.99),
                 pct(0.999), static_cast<double>(samples.back()) * scale, static_cast<unsigned long long>(sink));
+    return sink;
 }
 
 }  // namespace
@@ -66,6 +68,10 @@ int main(int argc, char** argv) {
     const double scale = ns_per_tick();
     std::printf("mixed workload, %zu ops, latency per op in ns (includes timer overhead)\n", n);
     std::printf("book  p50      p90      p99      p99.9    max\n");
-    run("v0", make_v0(), ops, scale);
-    run("v1", make_v1(), ops, scale);
+    const auto v0 = run("v0", make_v0(), ops, scale);
+    const auto v1 = run("v1", make_v1(), ops, scale);
+    if (v0 != v1) {
+        std::fprintf(stderr, "checksum mismatch: v1 probably hit its %u-order capacity; use fewer ops\n", kMaxOrders);
+        return 1;
+    }
 }

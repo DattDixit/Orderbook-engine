@@ -17,8 +17,7 @@ bool crosses(Side taker, Price level, Price limit) {
 }  // namespace
 
 template <class Book>
-void OrderBook::match(Book& book, OrderId id, Side side, Price limit, Qty& remaining,
-                      std::vector<Trade>& trades) {
+void OrderBook::match(Book& book, OrderId id, Side side, Price limit, Qty& remaining, std::vector<Trade>& trades) {
     while (remaining > 0 && !book.empty()) {
         auto level = book.begin();
         if (!crosses(side, level->first, limit)) break;

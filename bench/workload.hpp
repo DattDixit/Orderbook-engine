@@ -70,8 +70,8 @@ inline std::vector<Op> mixed(std::size_t n, unsigned seed = 2) {
             live.pop_back();
         } else if (r < 97) {
             const std::size_t k = rng() % live.size();
-            ops.push_back({OpKind::Modify, side, OrderType::GTC, live[k], side == Side::Buy ? kMid - off : kMid + off,
-                           qty});
+            ops.push_back(
+                {OpKind::Modify, side, OrderType::GTC, live[k], side == Side::Buy ? kMid - off : kMid + off, qty});
         } else {
             ops.push_back({OpKind::Add, side, (r & 1) ? OrderType::Market : OrderType::FAK, next++,
                            side == Side::Buy ? kMid + off : kMid - off, qty});
@@ -80,8 +80,12 @@ inline std::vector<Op> mixed(std::size_t n, unsigned seed = 2) {
     return ops;
 }
 
-inline OrderBook make_v0() { return OrderBook{}; }
-inline FastOrderBook make_v1() { return FastOrderBook(kMinPrice, kMaxPrice, kMaxOrders); }
+inline OrderBook make_v0() {
+    return OrderBook{};
+}
+inline FastOrderBook make_v1() {
+    return FastOrderBook(kMinPrice, kMaxPrice, kMaxOrders);
+}
 
 // Applies one op; returns a value derived from the result so the compiler cannot drop the work.
 inline std::uint64_t apply(OrderBook& b, const Op& op) {
@@ -100,7 +104,7 @@ inline std::uint64_t apply(FastOrderBook& b, const Op& op) {
             b.add_with(op.id, op.side, op.price, op.qty, op.type, [&](const Trade&) { ++traded; });
             return traded;
         case OpKind::Cancel: return b.cancel(op.id);
-        case OpKind::Modify: return b.modify(op.id, op.price, op.qty).trades.size();
+        case OpKind::Modify: b.modify_with(op.id, op.price, op.qty, [&](const Trade&) { ++traded; }); return traded;
     }
     return 0;
 }

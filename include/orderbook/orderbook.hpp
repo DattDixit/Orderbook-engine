@@ -39,9 +39,9 @@ struct Level {
 };
 
 enum class Status : std::uint8_t {
-    Accepted,      // order processed (it may have traded, rested, or both)
-    Rejected,      // zero quantity, duplicate or unknown id
-    Killed,        // FOK that could not be filled completely
+    Accepted,  // order processed (it may have traded, rested, or both)
+    Rejected,  // zero quantity, duplicate or unknown id
+    Killed,    // FOK that could not be filled completely
 };
 
 struct Result {
@@ -82,8 +82,7 @@ private:
     };
 
     template <class Book>
-    void match(Book& book, OrderId id, Side side, Price limit, Qty& remaining,
-               std::vector<Trade>& trades);
+    void match(Book& book, OrderId id, Side side, Price limit, Qty& remaining, std::vector<Trade>& trades);
     template <class Book>
     static Qty fillable(const Book& book, Price limit, Qty wanted);
     void rest(OrderId id, Side side, Price price, Qty qty);

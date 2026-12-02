@@ -8,14 +8,16 @@ namespace ob {
 
 std::uint32_t FastOrderBook::BookSide::highest() const {
     for (std::size_t w = nonempty.size(); w-- > 0;) {
-        if (nonempty[w]) return static_cast<std::uint32_t>(w * 64 + 63 - static_cast<std::size_t>(std::countl_zero(nonempty[w])));
+        if (nonempty[w])
+            return static_cast<std::uint32_t>(w * 64 + 63 - static_cast<std::size_t>(std::countl_zero(nonempty[w])));
     }
     return kNil;
 }
 
 std::uint32_t FastOrderBook::BookSide::lowest() const {
     for (std::size_t w = 0; w < nonempty.size(); ++w) {
-        if (nonempty[w]) return static_cast<std::uint32_t>(w * 64 + static_cast<std::size_t>(std::countr_zero(nonempty[w])));
+        if (nonempty[w])
+            return static_cast<std::uint32_t>(w * 64 + static_cast<std::size_t>(std::countr_zero(nonempty[w])));
     }
     return kNil;
 }
@@ -135,8 +137,16 @@ void FastOrderBook::unlink(std::uint32_t slot) {
     Node& n = pool_[slot];
     BookSide& book = side_of(n.side);
     LevelQueue& q = book.levels[n.level];
-    if (n.prev != kNil) pool_[n.prev].next = n.next; else q.head = n.next;
-    if (n.next != kNil) pool_[n.next].prev = n.prev; else q.tail = n.prev;
+    if (n.prev != kNil) {
+        pool_[n.prev].next = n.next;
+    } else {
+        q.head = n.next;
+    }
+    if (n.next != kNil) {
+        pool_[n.next].prev = n.prev;
+    } else {
+        q.tail = n.prev;
+    }
     if (q.head == kNil) book.unmark(n.level);
     n.next = free_head_;
     free_head_ = slot;
@@ -167,27 +177,6 @@ bool FastOrderBook::cancel(OrderId id) {
     return true;
 }
 
-Result FastOrderBook::modify(OrderId id, Price new_price, Qty new_qty) {
-    const std::uint32_t slot = find_slot(id);
-    if (slot == kNil) return {Status::Rejected, {}};
-    if (new_qty == 0) {
-        cancel(id);
-        return {Status::Accepted, {}};
-    }
-    Node& n = pool_[slot];
-    if (new_price == price_of(n.level) && new_qty <= n.qty) {
-        side_of(n.side).levels[n.level].total -= n.qty - new_qty;  // keeps time priority
-        n.qty = new_qty;
-        return {Status::Accepted, {}};
-    }
-    // Out-of-range new price: rejected, and the order is left untouched.
-    if (new_price < min_price_ || new_price >= min_price_ + static_cast<Price>(num_levels_))
-        return {Status::Rejected, {}};
-    const Side side = n.side;
-    cancel(id);
-    return add(id, side, new_price, new_qty, OrderType::GTC);
-}
-
 std::optional<Price> FastOrderBook::best_bid() const {
     const std::uint32_t l = bids_.highest();
     if (l == kNil) return std::nullopt;
@@ -201,7 +190,7 @@ std::optional<Price> FastOrderBook::best_ask() const {
 }
 
 Qty FastOrderBook::volume_at(Side side, Price price) const {
-    if (price < min_price_ || price >= min_price_ + static_cast<Price>(num_levels_)) return 0;
+    if (!in_range(price)) return 0;
     return static_cast<Qty>(side_of(side).levels[static_cast<std::size_t>(price - min_price_)].total);
 }
 

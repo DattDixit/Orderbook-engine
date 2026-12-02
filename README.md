@@ -27,7 +27,7 @@ Per-operation latency on 1M mixed operations, in ns, timed with `rdtscp` (the nu
 | v0 | 133 | 477 | 1153 | 2793 | 17,555,119 |
 | v1 | 133 | 255 | 563 | 1059 | 73,132 |
 
-The v0 worst case (about 17 ms) is most likely a `std::unordered_map` rehash once the index has grown large. v1 never reallocates, so its max most likely comes from OS noise (interrupts, preemption) on a non-isolated laptop core. Neither cause has been profiled yet.
+**Where v0's 17 ms spike comes from:** v0's five slowest operations are all adds that push the live-order count to a new high: about 10k, 21k, 42k, 85k and 173k orders, each roughly double the last. That is the signature of `std::unordered_map` rehashing its whole index. Each spike is about 2–3× the previous one, up to ~17 ms (53M cycles). v1's index is sized once at construction, so it never rehashes. Its max (~73 µs) has not been traced; it is most likely OS noise on a non-isolated laptop core.
 
 **A lesson in sizing:** with capacity set to 2M orders, v1's pool plus index used about 128 MB and v1 was *slower* than v0 on the mixed flow, because every id lookup missed cache. At 262k orders (about 12 MB) it is 1.3× faster. Capacity is a latency parameter, not just a limit.
 
@@ -40,7 +40,7 @@ The v0 worst case (about 17 ms) is most likely a `std::unordered_map` rehash onc
 | Priority | Best price first, then arrival time. Trades execute at the resting order's price |
 | Modify rules | Reducing quantity at the same price keeps queue position. Changing the price or increasing quantity loses priority (and may trade) |
 | Prices | Integer ticks (`int64_t`), so no floating-point comparisons |
-| Output | `add`/`modify` return a `Result{status, trades}`. v1's `add_with(..., on_trade)` reports trades through a callback, with zero allocations |
+| Output | `add`/`modify` return a `Result{status, trades}`. v1's `add_with`/`modify_with(..., on_trade)` report trades through a callback, with zero allocations (a test enforces this) |
 | v1 limits | Price range and max resting orders are fixed at construction. Orders outside them are `Rejected` |
 
 ```cpp
@@ -67,7 +67,10 @@ ctest --preset debug
 - Every unit test runs against **both** books (GoogleTest typed tests).
 - **Differential test:** 5 seeds × 5,000 random add/cancel/modify operations, checked after every step against a naive O(n) reference book (identical trades, statuses and depth). It runs for v0, for v1, and for v1 over a wide 5,000-tick range that exercises the bitmap search.
 - v1-only tests cover out-of-range prices, a full pool, and hash-index churn (60k scattered ids inserted and erased).
+- **No-allocation test:** replaces the global `operator new` and drives 200k mixed operations through v1's `add_with`/`modify_with`/`cancel`. It fails on any heap allocation. Swapping in the allocating `modify()` makes it fail with 1,446 allocations, so the test does detect them.
 - CI runs both suites with GCC and Clang under ASan/UBSan, using `-Wall -Wextra -Wconversion -Werror`.
+- **Lint:** `clang-format` and `clang-tidy` (bugprone, performance, clang-analyzer) run in CI as errors, pinned to version 16.
+- **Benchmark regression gate:** on every PR, CI builds the PR and its base branch on the same runner, alternates 3 benchmark runs of each, and fails if any v1 benchmark's best median is more than 15% slower (`tools/compare_bench.py`). On this laptop, back-to-back runs of identical code differed by about 5%.
 
 ## Benchmarks
 
@@ -102,6 +105,8 @@ v0 weaknesses (fixed in v1): a heap allocation for each order and each level, po
 - [x] v0: correct matching, all order types, tests, CI
 - [x] v1: preallocated order pool, intrusive FIFO, flat price-level array, no allocation on the hot path
 - [x] Google Benchmark plus per-op latency percentiles, v0 vs v1
-- [ ] Tuned bench box (isolcpus, `performance` governor, huge pages) and a CI latency-regression gate
-- [ ] Allocation-free `modify` and depth snapshots
-- [ ] NASDAQ ITCH 5.0 replay feeding the book
+- [x] Allocation-free `modify`, enforced by a test
+- [x] CI benchmark regression gate, clang-format and clang-tidy
+- [ ] Re-run the numbers on a tuned box (`performance` governor, `isolcpus`, huge pages)
+
+The NASDAQ ITCH 5.0 feed handler and the tick-to-trade pipeline live in a separate repo that uses this library.

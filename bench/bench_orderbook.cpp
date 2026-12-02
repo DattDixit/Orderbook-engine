@@ -14,7 +14,10 @@ constexpr std::size_t kOps = 200'000;
 
 template <class Book>
 Book fresh() {
-    if constexpr (std::is_same_v<Book, OrderBook>) return make_v0(); else return make_v1();
+    if constexpr (std::is_same_v<Book, OrderBook>)
+        return make_v0();
+    else
+        return make_v1();
 }
 
 template <class Book>

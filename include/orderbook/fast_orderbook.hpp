@@ -10,8 +10,9 @@
 //  - Order id -> pool slot uses a preallocated open-addressing hash table (linear probing,
 //    backward-shift deletion), so there are no allocations and no tombstones.
 //
-// add_with() reports trades through a callback and never allocates. add()/modify() return a
-// Result like v0 (whose vector allocates only when trades occur) so both books share one test suite.
+// add_with()/modify_with() report trades through a callback and never allocate. add()/modify()
+// return a Result like v0 (whose vector allocates only when trades occur) so both books share one
+// test suite.
 //
 // Limits (fixed at construction): prices must be in [min_price, max_price] and at most
 // max_orders orders may rest at once. Anything outside those limits is Rejected.
@@ -20,6 +21,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "orderbook/orderbook.hpp"
@@ -40,7 +42,15 @@ public:
     }
 
     bool cancel(OrderId id);
-    Result modify(OrderId id, Price new_price, Qty new_qty);
+    // Price change or quantity increase loses time priority (and may trade); a decrease keeps it.
+    template <class OnTrade>
+    Status modify_with(OrderId id, Price new_price, Qty new_qty, OnTrade&& on_trade);
+
+    Result modify(OrderId id, Price new_price, Qty new_qty) {
+        Result r{Status::Accepted, {}};
+        r.status = modify_with(id, new_price, new_qty, [&](const Trade& t) { r.trades.push_back(t); });
+        return r;
+    }
 
     std::optional<Price> best_bid() const;
     std::optional<Price> best_ask() const;
@@ -69,8 +79,8 @@ private:
         std::vector<std::uint64_t> nonempty;  // bit i set <=> levels[i] has orders
         void mark(std::uint32_t i) { nonempty[i >> 6] |= std::uint64_t{1} << (i & 63); }
         void unmark(std::uint32_t i) { nonempty[i >> 6] &= ~(std::uint64_t{1} << (i & 63)); }
-        std::uint32_t highest() const;                  // kNil if empty
-        std::uint32_t lowest() const;                   // kNil if empty
+        std::uint32_t highest() const;                    // kNil if empty
+        std::uint32_t lowest() const;                     // kNil if empty
         std::uint32_t next_below(std::uint32_t i) const;  // highest set bit < i, or kNil
         std::uint32_t next_above(std::uint32_t i) const;  // lowest set bit > i, or kNil
     };
@@ -88,6 +98,9 @@ private:
     void unlink(std::uint32_t slot);
     void rest(OrderId id, Side side, std::uint32_t level, Qty qty);
     std::uint64_t fillable(Side taker, std::uint32_t limit_level, bool market, Qty wanted) const;
+    bool in_range(Price price) const {
+        return price >= min_price_ && price < min_price_ + static_cast<Price>(num_levels_);
+    }
     Price price_of(std::uint32_t level) const { return min_price_ + static_cast<Price>(level); }
 
     Price min_price_;
@@ -112,8 +125,7 @@ template <class OnTrade>
 Status FastOrderBook::add_with(OrderId id, Side side, Price price, Qty qty, OrderType type, OnTrade&& on_trade) {
     const bool market = type == OrderType::Market;
     if (qty == 0 || find_slot(id) != kNil) return Status::Rejected;
-    if (!market && (price < min_price_ || price >= min_price_ + static_cast<Price>(num_levels_)))
-        return Status::Rejected;
+    if (!market && !in_range(price)) return Status::Rejected;
     if (type == OrderType::GTC && free_head_ == kNil) return Status::Rejected;  // pool full
 
     const auto limit_level = market ? 0u : static_cast<std::uint32_t>(price - min_price_);
@@ -146,6 +158,26 @@ Status FastOrderBook::add_with(OrderId id, Side side, Price price, Qty qty, Orde
 
     if (remaining > 0 && type == OrderType::GTC) rest(id, side, limit_level, remaining);
     return Status::Accepted;
+}
+
+template <class OnTrade>
+Status FastOrderBook::modify_with(OrderId id, Price new_price, Qty new_qty, OnTrade&& on_trade) {
+    const std::uint32_t slot = find_slot(id);
+    if (slot == kNil) return Status::Rejected;
+    if (new_qty == 0) {
+        cancel(id);
+        return Status::Accepted;
+    }
+    Node& n = pool_[slot];
+    if (new_price == price_of(n.level) && new_qty <= n.qty) {
+        side_of(n.side).levels[n.level].total -= n.qty - new_qty;  // keeps time priority
+        n.qty = new_qty;
+        return Status::Accepted;
+    }
+    if (!in_range(new_price)) return Status::Rejected;  // the order is left untouched
+    const Side side = n.side;
+    cancel(id);
+    return add_with(id, side, new_price, new_qty, OrderType::GTC, std::forward<OnTrade>(on_trade));
 }
 
 }  // namespace ob

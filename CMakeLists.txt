@@ -36,6 +36,11 @@ if(ORDERBOOK_BUILD_TESTS)
   target_link_libraries(orderbook_tests PRIVATE orderbook GTest::gtest_main)
   include(GoogleTest)
   gtest_discover_tests(orderbook_tests)
+
+  # Separate binary: it replaces the global operator new to count allocations.
+  add_executable(no_alloc_tests tests/no_alloc_test.cpp)
+  target_link_libraries(no_alloc_tests PRIVATE orderbook GTest::gtest_main)
+  gtest_discover_tests(no_alloc_tests)
 endif()
 
 if(ORDERBOOK_BUILD_BENCH)

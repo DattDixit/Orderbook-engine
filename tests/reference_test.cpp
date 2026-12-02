@@ -76,7 +76,8 @@ public:
             if (o.side == side) agg[o.price] += o.qty;
         std::vector<Level> out;
         if (side == Side::Buy) {
-            for (auto it = agg.rbegin(); it != agg.rend() && out.size() < n; ++it) out.push_back({it->first, it->second});
+            for (auto it = agg.rbegin(); it != agg.rend() && out.size() < n; ++it)
+                out.push_back({it->first, it->second});
         } else {
             for (auto it = agg.begin(); it != agg.end() && out.size() < n; ++it) out.push_back({it->first, it->second});
         }
@@ -140,7 +141,9 @@ void run_differential(Book book, unsigned seed, int lo, int hi) {
             const auto type = static_cast<OrderType>(pick(0, 9) < 6 ? 0 : pick(1, 3));
             expect_same(book.add(id, side, price, qty, type), ref.add(id, side, price, qty, type), step);
         } else if (op < 8) {
-            const OrderId id = pick(0, 9) == 0 ? next_id + 1000 : live[static_cast<std::size_t>(pick(0, static_cast<int>(live.size()) - 1))];
+            const OrderId id = pick(0, 9) == 0
+                                   ? next_id + 1000
+                                   : live[static_cast<std::size_t>(pick(0, static_cast<int>(live.size()) - 1))];
             ASSERT_EQ(book.cancel(id), ref.cancel(id)) << "step " << step;
         } else {
             const OrderId id = live[static_cast<std::size_t>(pick(0, static_cast<int>(live.size()) - 1))];
@@ -157,9 +160,13 @@ void run_differential(Book book, unsigned seed, int lo, int hi) {
 
 class Differential : public ::testing::TestWithParam<unsigned> {};
 
-TEST_P(Differential, V0MatchesReference) { run_differential(OrderBook{}, GetParam(), 95, 105); }
+TEST_P(Differential, V0MatchesReference) {
+    run_differential(OrderBook{}, GetParam(), 95, 105);
+}
 
-TEST_P(Differential, V1MatchesReference) { run_differential(test::make_book<FastOrderBook>(), GetParam(), 95, 105); }
+TEST_P(Differential, V1MatchesReference) {
+    run_differential(test::make_book<FastOrderBook>(), GetParam(), 95, 105);
+}
 
 // Wide, sparse price range: exercises bitmap searches across many 64-level words.
 TEST_P(Differential, V1MatchesReferenceWideRange) {
@@ -177,7 +184,7 @@ TEST(FastOrderBook, RejectsPricesOutsideRange) {
     EXPECT_EQ(b.add(3, Side::Buy, 100, 5).status, Status::Accepted);
     EXPECT_EQ(b.add(4, Side::Sell, 200, 5).status, Status::Accepted);
     EXPECT_EQ(b.modify(3, 50, 5).status, Status::Rejected);
-    EXPECT_EQ(b.volume_at(Side::Buy, 100), 5u);  // untouched
+    EXPECT_EQ(b.volume_at(Side::Buy, 100), 5u);                                  // untouched
     EXPECT_EQ(b.add(5, Side::Sell, 0, 5, OrderType::Market).trades.size(), 1u);  // market ignores price
 }
 
@@ -187,7 +194,7 @@ TEST(FastOrderBook, RejectsGtcWhenPoolIsFull) {
     EXPECT_EQ(b.add(2, Side::Buy, 11, 1).status, Status::Accepted);
     EXPECT_EQ(b.add(3, Side::Buy, 12, 1).status, Status::Rejected);
     EXPECT_EQ(b.add(4, Side::Sell, 11, 1, OrderType::FAK).trades.size(), 1u);  // takers still work
-    EXPECT_EQ(b.add(5, Side::Buy, 12, 1).status, Status::Accepted);           // freed slot reused
+    EXPECT_EQ(b.add(5, Side::Buy, 12, 1).status, Status::Accepted);            // freed slot reused
 }
 
 TEST(FastOrderBook, IndexSurvivesHeavyChurn) {
